@@ -1,146 +1,209 @@
-'use client'
 
-import dynamic from 'next/dynamic'
-import { useState } from 'react'
-import { Play, Eye, Code, ExternalLink, Loader2 } from 'lucide-react'
+'use client';
 
-// Dynamic import to avoid SSR issues with WebSocket
-const PreviewWindow = dynamic(
-    () => import('@/components/preview/PreviewWindow'),
-    {
-        ssr: false,
-        loading: () => (
-            <div className="flex items-center justify-center h-full">
-                <Loader2 className="w-8 h-8 animate-spin text-orange-500" />
-            </div>
-        )
-    }
-)
+import React, { useState, useEffect, useRef } from 'react';
+import CodeEditor from '@/components/canvas/CodeEditor';
+import PreviewFrame from '@/components/canvas/PreviewFrame';
+import EbookReaderDemo from '@/components/demos/EbookReader';
+import { Send, Bot, Sparkles, X, Maximize2, Minimize2 } from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
+
+const INITIAL_CODE = `// Aguardando geração...`;
+
+const EBOOK_CODE = `import React from 'react';
+
+export default function EbookReader() {
+  return (
+    <div className="min-h-full bg-[#1a1a1a] text-[#fdfcf8] font-serif p-8 md:p-16 flex flex-col items-center">
+       <div className="max-w-2xl w-full bg-[#fdfcf8] text-gray-900 p-12 md:p-20 shadow-2xl relative">
+          <div className="absolute top-0 left-0 w-full h-2 bg-[#967b4f]"></div>
+          <header className="mb-14 text-center border-b pb-8 border-gray-200">
+             <div className="uppercase tracking-[0.3em] text-xs font-sans text-gray-500 mb-4">The Private Collection</div>
+             <h1 className="text-5xl md:text-6xl font-playfair font-bold text-[#1a1a1a] mb-4">A Lei do Foco Absoluto</h1>
+             <div className="text-[#967b4f] font-sans font-medium">EDIÇÃO DE LUXO</div>
+          </header>
+          <article className="prose prose-lg prose-stone mx-auto">
+             <p className="lead text-lg">Para que consigas visualizar o design e a diagramação "VOGUE" imediatamente.</p>
+          </article>
+       </div>
+    </div>
+  );
+}`;
+
+interface Message {
+    role: 'user' | 'assistant';
+    content: string;
+}
 
 export default function CanvasPage() {
-    const [projectId, setProjectId] = useState('somadev-generated')
-    const [showPreview, setShowPreview] = useState(false)
-    const [previewUrl, setPreviewUrl] = useState('http://localhost:3001')
-    const [showCodePanel, setShowCodePanel] = useState(false)
+    const [messages, setMessages] = useState<Message[]>([
+        { role: 'assistant', content: 'Olá! Como posso ajudar você a criar interfaces hoje?' }
+    ]);
+    const [prompt, setPrompt] = useState('');
+    const [isGenerating, setIsGenerating] = useState(false);
+    const [isArtifactOpen, setIsArtifactOpen] = useState(false);
+    const [viewMode, setViewMode] = useState<'code' | 'preview'>('preview');
 
-    const handleStartPreview = async () => {
-        setShowPreview(true)
-    }
+    // Artifact State
+    const [code, setCode] = useState(INITIAL_CODE);
+    const [activeComponent, setActiveComponent] = useState<React.ReactNode>(null);
 
-    const handleInspectComponent = (path: string) => {
-        console.log('Inspect component:', path)
-        setShowCodePanel(true)
+    const messagesEndRef = useRef<HTMLDivElement>(null);
+
+    const scrollToBottom = () => {
+        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    };
+
+    useEffect(scrollToBottom, [messages]);
+
+    const handleSendMessage = () => {
+        if (!prompt.trim()) return;
+
+        // Add User Message
+        const userMsg = prompt;
+        setMessages(prev => [...prev, { role: 'user', content: userMsg }]);
+        setPrompt('');
+        setIsGenerating(true);
+
+        // Simulate AI Response
+        setTimeout(() => {
+            setIsGenerating(false);
+
+            if (userMsg.toLowerCase().includes('ebook') || userMsg.toLowerCase().includes('vogue')) {
+                // Success Case
+                setCode(EBOOK_CODE);
+                setActiveComponent(<EbookReaderDemo />);
+                setMessages(prev => [...prev, { role: 'assistant', content: 'Criei o **Leitor de Ebook - Edição Vogue** para você. Abri o painel ao lado para visualizar o código e o preview.' }]);
+                setIsArtifactOpen(true);
+                setViewMode('preview');
+            } else {
+                // Default Case
+                setMessages(prev => [...prev, { role: 'assistant', content: `Entendi que você quer algo sobre "${userMsg}", mas meu exemplo atual é focado no "ebook vogue". Tente digitar isso!` }]);
+            }
+        }, 1200);
+    };
+
+    const handleKeyDown = (e: React.KeyboardEvent) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            handleSendMessage();
+        }
     }
 
     return (
-        <div className="h-screen flex flex-col bg-zinc-950">
-            {/* Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-white/10">
-                <div className="flex items-center gap-4">
-                    <h1 className="text-xl font-bold text-white flex items-center gap-2">
-                        <Eye className="w-5 h-5 text-orange-500" />
-                        Canvas - Live Preview
-                    </h1>
-                    <span className="text-xs text-zinc-500 bg-zinc-900 px-2 py-1 rounded">
-                        {projectId}
-                    </span>
-                </div>
+        <div className="flex h-screen w-full bg-gray-950 text-white overflow-hidden">
 
-                <div className="flex items-center gap-3">
-                    {!showPreview ? (
-                        <button
-                            onClick={handleStartPreview}
-                            className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-orange-500 to-orange-600 text-white font-medium rounded-lg hover:from-orange-600 hover:to-orange-700 transition-all shadow-lg shadow-orange-500/20"
-                        >
-                            <Play className="w-4 h-4" />
-                            Start Preview
-                        </button>
-                    ) : (
-                        <>
-                            <button
-                                onClick={() => setShowCodePanel(!showCodePanel)}
-                                className={`flex items-center gap-2 px-3 py-2 rounded-lg transition-colors ${showCodePanel
-                                        ? 'bg-orange-500/20 text-orange-400'
-                                        : 'bg-zinc-900 text-zinc-400 hover:text-white'
-                                    }`}
-                            >
-                                <Code className="w-4 h-4" />
-                                Code
-                            </button>
-                            <a
-                                href={previewUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex items-center gap-2 px-3 py-2 bg-zinc-900 text-zinc-400 rounded-lg hover:text-white transition-colors"
-                            >
-                                <ExternalLink className="w-4 h-4" />
-                                Open
-                            </a>
-                        </>
+            {/* LEFT: Chat Area */}
+            <div className={`flex flex-col transition-all duration-500 ease-in-out ${isArtifactOpen ? 'w-[30%] border-r border-gray-800' : 'w-full max-w-3xl mx-auto'}`}>
+
+                {/* Chat Header */}
+                <header className="h-16 flex items-center px-6 border-b border-gray-900">
+                    <span className="font-bold text-lg"><span className="text-blue-500">Soma</span>Chat</span>
+                </header>
+
+                {/* Messages List */}
+                <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                    {messages.map((msg, idx) => (
+                        <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                            <div className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm ${msg.role === 'user'
+                                ? 'bg-blue-600 text-white'
+                                : 'bg-gray-900 text-gray-200 border border-gray-800'
+                                }`}>
+                                {msg.content}
+                            </div>
+                        </div>
+                    ))}
+                    {isGenerating && (
+                        <div className="flex justify-start">
+                            <div className="bg-gray-900 border border-gray-800 rounded-2xl px-4 py-3 flex items-center gap-2">
+                                <Sparkles size={16} className="text-blue-500 animate-spin" />
+                                <span className="text-xs text-gray-400">Gerando artefato...</span>
+                            </div>
+                        </div>
                     )}
+                    <div ref={messagesEndRef} />
                 </div>
-            </div>
 
-            {/* Main Content */}
-            <div className="flex-1 flex overflow-hidden">
-                {/* Preview Panel */}
-                <div className={`flex-1 ${showCodePanel ? 'w-1/2' : 'w-full'} transition-all`}>
-                    {showPreview ? (
-                        <PreviewWindow
-                            projectId={projectId}
-                            onInspect={handleInspectComponent}
-                            className="h-full"
+                {/* Input Area */}
+                <div className="p-4 border-t border-gray-900 bg-gray-950">
+                    <div className={`relative flex items-center bg-gray-900 rounded-xl border transition-colors ${isGenerating ? 'border-blue-500/50' : 'border-gray-800 focus-within:border-gray-700'}`}>
+                        <input
+                            type="text"
+                            value={prompt}
+                            onChange={(e) => setPrompt(e.target.value)}
+                            onKeyDown={handleKeyDown}
+                            placeholder="Descreva o que deseja criar..."
+                            className="flex-1 bg-transparent border-none focus:ring-0 text-sm px-4 py-3 text-gray-200 placeholder:text-gray-600 outline-none"
+                            disabled={isGenerating}
                         />
-                    ) : (
-                        <div className="h-full flex flex-col items-center justify-center text-center p-8">
-                            <div className="w-24 h-24 rounded-full bg-gradient-to-br from-orange-500/20 to-orange-600/10 flex items-center justify-center mb-6 animate-pulse">
-                                <Eye className="w-12 h-12 text-orange-500/60" />
-                            </div>
-                            <h2 className="text-2xl font-bold text-white mb-2">Preview Your Project</h2>
-                            <p className="text-zinc-500 max-w-md mb-8">
-                                Click "Start Preview" to see your generated application running in real-time.
-                                Changes made by agents will automatically appear here.
-                            </p>
-                            <div className="grid grid-cols-3 gap-4 text-center text-sm text-zinc-500">
-                                <div className="p-4 rounded-xl bg-zinc-900/50 border border-white/5">
-                                    <div className="w-8 h-8 mx-auto mb-2 rounded-lg bg-green-500/20 flex items-center justify-center">
-                                        <span className="text-green-500">1</span>
-                                    </div>
-                                    <p>Agents generate code</p>
-                                </div>
-                                <div className="p-4 rounded-xl bg-zinc-900/50 border border-white/5">
-                                    <div className="w-8 h-8 mx-auto mb-2 rounded-lg bg-blue-500/20 flex items-center justify-center">
-                                        <span className="text-blue-500">2</span>
-                                    </div>
-                                    <p>Hot reload applies changes</p>
-                                </div>
-                                <div className="p-4 rounded-xl bg-zinc-900/50 border border-white/5">
-                                    <div className="w-8 h-8 mx-auto mb-2 rounded-lg bg-orange-500/20 flex items-center justify-center">
-                                        <span className="text-orange-500">3</span>
-                                    </div>
-                                    <p>See results instantly</p>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-                </div>
-
-                {/* Code Panel */}
-                {showCodePanel && (
-                    <div className="w-1/2 border-l border-white/10 bg-zinc-900 overflow-hidden">
-                        <div className="p-4 border-b border-white/10">
-                            <h3 className="text-sm font-medium text-white">Generated Code</h3>
-                            <p className="text-xs text-zinc-500 mt-1">Click components in preview to inspect</p>
-                        </div>
-                        <div className="p-4 h-full overflow-auto">
-                            <pre className="text-xs text-zinc-400 font-mono whitespace-pre-wrap">
-                                {`// Select a component in the preview to see its code here
-// Use the Inspect mode in the preview toolbar`}
-                            </pre>
-                        </div>
+                        <button
+                            onClick={handleSendMessage}
+                            disabled={isGenerating || !prompt}
+                            className="mr-2 p-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-lg transition-colors"
+                        >
+                            <Send size={16} />
+                        </button>
                     </div>
-                )}
+                </div>
             </div>
+
+            {/* RIGHT: Artifact Canvas (Sliding Panel) */}
+            <AnimatePresence>
+                {isArtifactOpen && (
+                    <motion.div
+                        initial={{ x: '100%', opacity: 0 }}
+                        animate={{ x: 0, opacity: 1 }}
+                        exit={{ x: '100%', opacity: 0 }}
+                        transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+                        className="flex-1 flex flex-col h-full bg-gray-900 border-l border-gray-800 shadow-2xl z-20"
+                    >
+                        {/* Canvas Header */}
+                        <div className="h-14 bg-gray-900 border-b border-gray-800 flex items-center justify-between px-4 shrink-0">
+                            <div className="flex items-center gap-4">
+                                <div className="flex items-center gap-2 text-sm text-gray-400">
+                                    <span className="font-mono bg-gray-800 px-2 py-0.5 rounded text-xs text-blue-400">EbookReader.tsx</span>
+                                </div>
+
+                                {/* View Mode Toggles */}
+                                <div className="flex bg-gray-800 rounded-lg p-1 border border-gray-700">
+                                    <button
+                                        onClick={() => setViewMode('code')}
+                                        className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${viewMode === 'code' ? 'bg-gray-700 text-white shadow-sm' : 'text-gray-400 hover:text-gray-200'}`}
+                                    >
+                                        Código
+                                    </button>
+                                    <button
+                                        onClick={() => setViewMode('preview')}
+                                        className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${viewMode === 'preview' ? 'bg-blue-600 text-white shadow-sm' : 'text-gray-400 hover:text-gray-200'}`}
+                                    >
+                                        Preview
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                                <button onClick={() => setIsArtifactOpen(false)} className="p-1.5 hover:bg-gray-800 rounded-md text-gray-400 hover:text-white transition-colors">
+                                    <X size={16} />
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Main Content Area (Tabbed) */}
+                        <div className="flex-1 overflow-hidden relative bg-gray-900">
+                            {viewMode === 'preview' ? (
+                                <div className="absolute inset-0 z-10 animate-in fade-in duration-300">
+                                    <PreviewFrame>{activeComponent}</PreviewFrame>
+                                </div>
+                            ) : (
+                                <div className="absolute inset-0 z-10 animate-in fade-in duration-300">
+                                    <CodeEditor code={code} onChange={setCode} />
+                                </div>
+                            )}
+                        </div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+
         </div>
-    )
+    );
 }

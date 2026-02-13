@@ -1,14 +1,22 @@
 """
 Rate Limiting Middleware for FastAPI
-Implements token bucket algorithm with Redis for distributed state
+Implements token bucket algorithm with Redis for distributed state.
+Falls back to allow-all if Redis is not available.
 """
 import time
 import asyncio
 from typing import Tuple
 from fastapi import Request, HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
-from database.redis_client import get_redis_client
-import redis
+
+# Safe Redis import — fail-open if Redis not available
+try:
+    from database.redis_client import get_redis_client
+    import redis
+    _redis_available = True
+except (ImportError, Exception):
+    _redis_available = False
+    print("⚠️ Redis not available. Rate limiting disabled (fail-open).")
 
 class RedisRateLimiter:
     """Token bucket rate limiter using Redis"""
@@ -16,13 +24,17 @@ class RedisRateLimiter:
     def __init__(self, requests_per_minute: int = 60, burst_size: int = 10):
         self.requests_per_minute = requests_per_minute
         self.burst_size = burst_size
-        self.redis = get_redis_client()
+        self.redis = get_redis_client() if _redis_available else None
         
     async def is_allowed(self, key: str) -> Tuple[bool, int]:
         """
         Check if request is allowed using Redis.
         Returns (allowed, retry_after_seconds)
         """
+        # Fail-open if Redis not available
+        if not self.redis:
+            return True, 0
+            
         try:
             tokens_key = f"rate_limit:{key}:tokens"
             last_update_key = f"rate_limit:{key}:last_update"
@@ -83,7 +95,7 @@ class RedisRateLimiter:
             
             return allowed, retry_after
             
-        except redis.RedisError as e:
+        except Exception as e:
             # Fail open if Redis is down, but log it
             print(f"⚠️ Redis Rate Limiter Error: {e}")
             return True, 0

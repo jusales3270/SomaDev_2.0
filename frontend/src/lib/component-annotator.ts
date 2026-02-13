@@ -12,8 +12,8 @@ export interface ComponentMetadata {
 export interface EditableField {
   name: string
   type: 'text' | 'color' | 'number' | 'select' | 'boolean' | 'image'
-  value: unknown
-  options?: unknown[]   // For select fields
+  value: string | number | boolean
+  options?: string[]   // For select fields
   min?: number      // For number fields
   max?: number      // For number fields
 }

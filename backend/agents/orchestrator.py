@@ -99,8 +99,9 @@ Comece agora. Apresente-se de forma curta (3 linhas máx) e faça a primeira per
 """
 
 class OrchestratorAgent:
-    def __init__(self, api_key: str = None):
+    def __init__(self, api_key: str = None, kernel = None):
         self.api_key = api_key or os.getenv("OPENAI_API_KEY")
+        self.kernel = kernel
         if not self.api_key:
             print("WARNING: OPENAI_API_KEY not found in environment variables.")
         
@@ -143,14 +144,18 @@ class OrchestratorAgent:
             # Add user message to history
             self.messages.append({"role": "user", "content": user_message})
             
-            # Call OpenAI API
-            response = self.client.chat.completions.create(
-                model=self.model_name,
-                messages=self.messages,
-                temperature=0.7
-            )
-            
-            response_text = response.choices[0].message.content
+            # Call OpenAI API / Kernel
+            if self.kernel:
+                response_text = self.kernel.llm_completion(messages=self.messages, model=self.model_name)
+            elif self.client:
+                response = self.client.chat.completions.create(
+                    model=self.model_name,
+                    messages=self.messages,
+                    temperature=0.7
+                )
+                response_text = response.choices[0].message.content
+            else:
+                 return {"text": "Error: AI Backend unavailable", "kanban_data": None}
             
             # Add assistant response to history
             self.messages.append({"role": "assistant", "content": response_text})
@@ -165,6 +170,19 @@ class OrchestratorAgent:
                         json_str = json_match.group(1)
                         kanban_data = json.loads(json_str)
                         print(f"🔹 SARA Generated Kanban Plan: {kanban_data.get('project_name', 'Unnamed Project')}")
+                        
+                        # Save Product Context
+                        if self.kernel:
+                             self.kernel.context_manager.update_context(
+                                 project_id=1, 
+                                 key="product_goal", 
+                                 value=f"Project: {kanban_data.get('project_name')}\nVibe: {kanban_data.get('vibe_description')}"
+                             )
+                             self.kernel.context_manager.update_context(
+                                 project_id=1,
+                                 key="initial_stack",
+                                 value=str(kanban_data.get('tech_stack'))
+                             )
                 except Exception as e:
                     print(f"⚠️ Error parsing SARA JSON: {e}")
 

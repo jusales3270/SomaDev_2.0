@@ -12,7 +12,9 @@ python-socketio[asyncio]
 aiofiles
 # Database
 psycopg2-binary
+psycopg2-binary
 sqlalchemy
+alembic
 
 # Caching & Queue
 redis

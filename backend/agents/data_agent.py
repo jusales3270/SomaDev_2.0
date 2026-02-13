@@ -21,17 +21,20 @@ Responsabilidade: Schema de banco de dados, migrations, queries otimizadas.
 ALLOWED_EXTENSIONS = {'.sql', '.py', '.json', '.md'}
 
 class DataAgent:
-    def __init__(self, api_key: str = None):
+    def __init__(self, api_key: str = None, kernel = None):
         self.api_key = api_key or os.getenv("OPENAI_API_KEY")
         self.client = None
+        self.kernel = kernel
         self.model_name = "gpt-5.2"
         
-        if self.api_key:
+        if self.api_key and not self.kernel:
             try:
                 self.client = OpenAI(api_key=self.api_key)
-                print(f"✅ SomaData initialized")
+                print(f"✅ SomaData initialized (Direct)")
             except Exception as e:
                 print(f"❌ SomaData failed: {e}")
+        elif self.kernel:
+            print(f"✅ SomaData initialized via AIOS Kernel")
         
         self.base_path = pathlib.Path("./backend/database").resolve()
     
@@ -56,15 +59,22 @@ class DataAgent:
         if log_callback: log_callback(msg)
         
         try:
-            response = self.client.chat.completions.create(
-                model=self.model_name,
-                messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": f"TASK: {task_description}"}
-                ],
-                temperature=0.7
-            )
-            text = response.choices[0].message.content
+            messages = [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": f"TASK: {task_description}"}
+            ]
+            
+            if self.kernel:
+                text = self.kernel.llm_completion(messages=messages, model=self.model_name)
+            elif self.client:
+                response = self.client.chat.completions.create(
+                    model=self.model_name,
+                    messages=messages,
+                    temperature=0.7
+                )
+                text = response.choices[0].message.content
+            else:
+                return "Error: No AI Backend configured"
             files = re.findall(r"\*\*FILE: (.*?)\*\*\n```(?:sql|python)?\n(.*?)```", text, re.DOTALL)
             
             if not files:

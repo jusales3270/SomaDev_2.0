@@ -19,6 +19,7 @@ from agents.mobile_agent import MobileAgent
 from agents.data_agent import DataAgent
 from agents.security_agent import SecurityAgent
 from agents.docs_agent import DocsAgent
+from agents.soma_host import SomaHostAgent
 
 # Initialize Agents (Singleton-like in the worker process)
 agents = {
@@ -34,6 +35,7 @@ agents = {
     "SomaData": DataAgent(),
     "SomaSec": SecurityAgent(),
     "SomaDocs": DocsAgent(),
+    "SomaHost": SomaHostAgent(),
 }
 
 @celery_app.task(bind=True, name="backend.tasks.run_agent_task")

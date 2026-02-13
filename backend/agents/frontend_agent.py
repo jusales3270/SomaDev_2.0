@@ -46,17 +46,21 @@ Se precisar criar múltiplos arquivos, repita o padrão.
 ALLOWED_EXTENSIONS = {'.tsx', '.ts', '.css', '.js', '.jsx', '.json', '.md'}
 
 class FrontendAgent:
-    def __init__(self, api_key: str = None):
+    def __init__(self, api_key: str = None, kernel = None):
         self.api_key = api_key or os.getenv("OPENAI_API_KEY")
         self.client = None
+        self.kernel = kernel
         self.model_name = "gpt-5.2"
         
-        if self.api_key:
+        # Initialize direct client if no kernel (fallback)
+        if self.api_key and not self.kernel:
             try:
                 self.client = OpenAI(api_key=self.api_key)
-                print(f"✅ SomaFront initialized with {self.model_name}")
+                print(f"✅ SomaFront initialized with {self.model_name} (Direct)")
             except Exception as e:
                 print(f"❌ SomaFront failed to initialize: {e}")
+        elif self.kernel:
+            print(f"✅ SomaFront initialized via AIOS Kernel")
         
         # Use environment variable or relative path instead of hardcoded path
         self.base_path = pathlib.Path(os.getenv("SOMADEV_FRONTEND_PATH", "./frontend/src")).resolve()
@@ -93,7 +97,7 @@ class FrontendAgent:
         if log_callback: log_callback(msg)
 
     def execute_task(self, task_description: str, log_callback=None) -> str:
-        if not self.client:
+        if not self.client and not self.kernel:
             return "Error: OpenAI API Key not configured."
         
         msg = f"🎨 SomaFront working on: {task_description}"
@@ -106,13 +110,17 @@ class FrontendAgent:
                 {"role": "user", "content": f"TASK: {task_description}\n\nGenerate the necessary files now."}
             ]
             
-            response = self.client.chat.completions.create(
-                model=self.model_name,
-                messages=messages,
-                temperature=0.7
-            )
-            
-            text = response.choices[0].message.content
+            if self.kernel:
+                text = self.kernel.llm_completion(messages=messages, model=self.model_name)
+            elif self.client:
+                response = self.client.chat.completions.create(
+                    model=self.model_name,
+                    messages=messages,
+                    temperature=0.7
+                )
+                text = response.choices[0].message.content
+            else:
+                return "Error: No AI Backend configured (Kernel or Direct Client missing)"
             
             if log_callback: log_callback(f"📝 Generated response: {len(text)} characters")
             

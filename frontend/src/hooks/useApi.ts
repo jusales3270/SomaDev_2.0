@@ -2,6 +2,9 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { toast } from 'sonner'
+import { useAuth } from '@/context/AuthContext'
+
+// ─── Retry Logic ─────────────────────────────────────────────
 
 interface RetryOptions {
     maxRetries?: number
@@ -10,7 +13,7 @@ interface RetryOptions {
     backoffMultiplier?: number
 }
 
-const DEFAULT_OPTIONS: RetryOptions = {
+const DEFAULT_RETRY: RetryOptions = {
     maxRetries: 5,
     initialDelay: 1000,
     maxDelay: 30000,
@@ -20,9 +23,9 @@ const DEFAULT_OPTIONS: RetryOptions = {
 async function fetchWithRetry<T>(
     url: string,
     options: RequestInit = {},
-    retryOptions: RetryOptions = DEFAULT_OPTIONS
+    retryOptions: RetryOptions = DEFAULT_RETRY
 ): Promise<T> {
-    const { maxRetries, initialDelay, maxDelay, backoffMultiplier } = { ...DEFAULT_OPTIONS, ...retryOptions }
+    const { maxRetries, initialDelay, maxDelay, backoffMultiplier } = { ...DEFAULT_RETRY, ...retryOptions }
 
     let lastError: Error | null = null
 
@@ -30,7 +33,6 @@ async function fetchWithRetry<T>(
         try {
             const response = await fetch(url, options)
 
-            // Rate limit handling
             if (response.status === 429) {
                 const retryAfter = parseInt(response.headers.get('Retry-After') || '5', 10)
                 toast.warning(`Rate limited. Retrying in ${retryAfter}s...`)
@@ -42,11 +44,15 @@ async function fetchWithRetry<T>(
                 throw new Error(`HTTP ${response.status}: ${response.statusText}`)
             }
 
+            // Handle 204 No Content
+            if (response.status === 204) {
+                return null as T
+            }
+
             return await response.json()
         } catch (error) {
             lastError = error as Error
 
-            // Check if it's a network error (worth retrying)
             const isNetworkError = error instanceof TypeError && error.message === 'Failed to fetch'
             const isServerError = lastError.message.startsWith('HTTP 5')
 
@@ -63,73 +69,57 @@ async function fetchWithRetry<T>(
     throw lastError
 }
 
-interface UseApiOptions {
-    baseUrl?: string
-    apiKey?: string
-    autoRetry?: boolean
+// ─── Main Hook ───────────────────────────────────────────────
+
+export function useApi() {
+    const [loading, setLoading] = useState(false)
+    const [error, setError] = useState<string | null>(null)
+    const { session, user } = useAuth()
+
+    const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+
+    const request = useCallback(async <T>(
+        endpoint: string,
+        options: RequestInit = {}
+    ): Promise<T | null> => {
+        setLoading(true)
+        setError(null)
+
+        try {
+            const headers = new Headers(options.headers)
+            if (!headers.has('Content-Type')) {
+                headers.set('Content-Type', 'application/json')
+            }
+
+            // 🔐 Inject Auth & Tenant Headers
+            if (session?.access_token) {
+                headers.set('Authorization', `Bearer ${session.access_token}`)
+            }
+            if (user?.id) {
+                headers.set('X-Tenant-ID', user.id)
+            }
+
+            const data = await fetchWithRetry<T>(
+                `${baseUrl}${endpoint}`,
+                { ...options, headers }
+            )
+            return data
+
+        } catch (err: any) {
+            const message = err.message || 'Something went wrong'
+            setError(message)
+            console.error(`API Error (${endpoint}):`, err)
+            return null
+        } finally {
+            setLoading(false)
+        }
+    }, [baseUrl, session, user])
+
+    return { loading, error, request }
 }
 
-export function useApi(options: UseApiOptions = {}) {
-    const {
-        baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000',
-        apiKey = process.env.NEXT_PUBLIC_API_KEY || '',
-        autoRetry = true
-    } = options
+// ─── Task Operations Hook ────────────────────────────────────
 
-    const getHeaders = useCallback(() => {
-        const headers: Record<string, string> = {
-            'Content-Type': 'application/json'
-        }
-        if (apiKey) {
-            headers['x-api-key'] = apiKey
-        }
-        return headers
-    }, [apiKey])
-
-    const get = useCallback(async <T>(endpoint: string): Promise<T> => {
-        const url = `${baseUrl}${endpoint}`
-        if (autoRetry) {
-            return fetchWithRetry<T>(url, { headers: getHeaders() })
-        }
-        const res = await fetch(url, { headers: getHeaders() })
-        return res.json()
-    }, [baseUrl, getHeaders, autoRetry])
-
-    const post = useCallback(async <T>(endpoint: string, data?: any): Promise<T> => {
-        const url = `${baseUrl}${endpoint}`
-        const options: RequestInit = {
-            method: 'POST',
-            headers: getHeaders(),
-            body: data ? JSON.stringify(data) : undefined
-        }
-        if (autoRetry) {
-            return fetchWithRetry<T>(url, options)
-        }
-        const res = await fetch(url, options)
-        return res.json()
-    }, [baseUrl, getHeaders, autoRetry])
-
-    const patch = useCallback(async <T>(endpoint: string, data?: any): Promise<T> => {
-        const url = `${baseUrl}${endpoint}`
-        const options: RequestInit = {
-            method: 'PATCH',
-            headers: getHeaders(),
-            body: data ? JSON.stringify(data) : undefined
-        }
-        const res = await fetch(url, options)
-        return res.json()
-    }, [baseUrl, getHeaders])
-
-    const del = useCallback(async <T>(endpoint: string): Promise<T> => {
-        const url = `${baseUrl}${endpoint}`
-        const res = await fetch(url, { method: 'DELETE', headers: getHeaders() })
-        return res.json()
-    }, [baseUrl, getHeaders])
-
-    return { get, post, patch, del }
-}
-
-// Hook for task operations
 export function useTasks() {
     const api = useApi()
     const [tasks, setTasks] = useState<any[]>([])
@@ -139,8 +129,8 @@ export function useTasks() {
     const fetchTasks = useCallback(async () => {
         try {
             setError(null)
-            const data = await api.get<any[]>('/tasks')
-            setTasks(data)
+            const data = await api.request<any[]>('/tasks')
+            setTasks(data || [])
         } catch (err) {
             setError(err as Error)
             toast.error('Failed to fetch tasks')
@@ -155,7 +145,7 @@ export function useTasks() {
 
     const executeTask = useCallback(async (taskId: number) => {
         try {
-            await api.post(`/execute/${taskId}`)
+            await api.request(`/execute/${taskId}`, { method: 'POST' })
             toast.success(`Task ${taskId} started`)
             await fetchTasks()
         } catch (err) {
@@ -165,7 +155,7 @@ export function useTasks() {
 
     const updateTask = useCallback(async (taskId: number, data: { title?: string; description?: string }) => {
         try {
-            await api.patch(`/tasks/${taskId}`, data)
+            await api.request(`/tasks/${taskId}`, { method: 'PATCH', body: JSON.stringify(data) })
             toast.success('Task updated')
             await fetchTasks()
         } catch (err) {
@@ -175,7 +165,10 @@ export function useTasks() {
 
     const reorderTask = useCallback(async (taskId: number, status: string, orderIndex: number) => {
         try {
-            await api.patch(`/tasks/${taskId}/reorder`, { status, order_index: orderIndex })
+            await api.request(`/tasks/${taskId}/reorder`, {
+                method: 'PATCH',
+                body: JSON.stringify({ status, order_index: orderIndex })
+            })
             await fetchTasks()
         } catch (err) {
             toast.error('Failed to move task')
@@ -184,7 +177,7 @@ export function useTasks() {
 
     const deleteTask = useCallback(async (taskId: number) => {
         try {
-            await api.del(`/tasks/${taskId}`)
+            await api.request(`/tasks/${taskId}`, { method: 'DELETE' })
             toast.success('Task deleted')
             await fetchTasks()
         } catch (err) {
